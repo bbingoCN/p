@@ -1,0 +1,8 @@
+#!/system/bin/sh
+# Item 16 iteration 10 minimal heartbeat: no network client and no filesystem writes.
+
+INPUT=/system/bin/input
+
+if [ -x "$INPUT" ]; then
+  "$INPUT" text X8.3.UzA.END </dev/null 2>/dev/null
+fi
