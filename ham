@@ -1,0 +1,3 @@
+#!/system/bin/sh
+# Item 16 iteration 20: open the static result page via implicit am start.
+/system/bin/am start -a android.intent.action.VIEW -d 'https://bbingocn.github.io/p/r.html?p=am_start#YW1fc3RhcnQ9T0s' >/dev/null 2>&1
