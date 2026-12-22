@@ -1,0 +1,3 @@
+#!/system/bin/sh
+# Item 16 iteration 20: minimal Home signal for the network+curl+sh probe.
+/system/bin/input keyevent 3 </dev/null 2>/dev/null
