@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>结果页 - GPU 分诊</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0d1011;
+  --panel: #131a1c;
+  --text: #f2f5f3;
+  --muted: #9fb0b3;
+  --accent: #ff6a00;
+  --ok: #32d29c;
+  --err: #ff5e50;
+  --line: rgba(236, 243, 241, 0.18);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+main {
+  width: min(100%, 1100px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+h1 { margin: 0; font-size: 30px; line-height: 1.2; letter-spacing: 0; }
+#result-probe { margin: 0; color: var(--muted); font-size: 18px; font-weight: 700; }
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 18px 22px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  flex-wrap: wrap;
+}
+.verdict.ok { border-color: var(--ok); background: rgba(16, 46, 38, 0.7); }
+.verdict.fail { border-color: var(--err); background: rgba(56, 18, 15, 0.7); }
+#result-verdict { font-size: 96px; line-height: 1; font-weight: 900; color: var(--text); letter-spacing: 0; }
+.verdict.ok #result-verdict { color: var(--ok); }
+.verdict.fail #result-verdict { color: var(--err); }
+#result-note { font-size: 26px; font-weight: 800; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+pre#result-payload {
+  margin: 0;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #090d0e;
+  color: #f2f5f3;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 26px;
+  line-height: 1.5;
+  font-weight: 700;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  letter-spacing: 0;
+  max-height: 62vh;
+  overflow: auto;
+}
+body.compact #result-verdict { font-size: 64px; }
+body.compact #result-note { font-size: 20px; }
+body.compact pre#result-payload { font-size: 17px; line-height: 1.5; font-weight: 600; }
+a#result-back {
+  align-self: flex-start;
+  display: inline-block;
+  min-height: 56px;
+  padding: 14px 26px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: #1b0d02;
+  font-size: 22px;
+  font-weight: 900;
+  text-decoration: none;
+  line-height: 1.2;
+}
+a#result-back:hover { background: #ff7d1f; }
+@media (max-width: 760px) {
+  body { padding: 14px; }
+  h1 { font-size: 24px; }
+  #result-verdict { font-size: 68px; }
+  #result-note { font-size: 20px; }
+  pre#result-payload { font-size: 20px; }
+  body.compact pre#result-payload { font-size: 15px; }
+}
+</style>
+</head>
+<body>
+<main id="result-page">
+  <div class="head">
+    <h1>GPU 分诊</h1>
+    <p id="result-probe">结果页</p>
+  </div>
+  <section class="verdict" id="verdict">
+    <span id="result-verdict">--</span>
+    <span id="result-note">等待数据</span>
+  </section>
+  <pre id="result-payload">-</pre>
+  <a id="result-back" href="./">返回 GPU 分诊</a>
+</main>
+<script>
+(function () {
+  "use strict";
+  var CHAIN_KEY = "xp5diag10-chain-v2";
+  var RESULTS_KEY = "xp5diag10-results-v1";
+  var CHAIN_PREFIX = "xp5diag10|";
+  var LABELS = { am_start: "am start 结果页", am_survey: "完整调查结果" };
+  var params = new URLSearchParams(window.location.search || "");
+  var probe = String(params.get("p") || "am_start").replace(/[^A-Za-z0-9_]/g, "").slice(0, 24) || "am_start";
+  var raw = String(window.location.hash || "").replace(/^#/, "");
+  if (!raw) raw = String(params.get("d") || "");
+
+  function decodeBase64Url(text) {
+    var b64 = String(text || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i) & 0xff;
+    if (typeof TextDecoder === "function") return new TextDecoder("utf-8").decode(bytes);
+    var out = "";
+    for (var j = 0; j < bytes.length; j++) out += String.fromCharCode(bytes[j]);
+    return decodeURIComponent(escape(out));
+  }
+
+  function decodePayload(value) {
+    var text = String(value || "").replace(/^b64:/, "");
+    if (!text) return "";
+    if (/^[A-Za-z0-9_-]{4,}$/.test(text)) {
+      try {
+        var decoded = decodeBase64Url(text);
+        if (decoded) return decoded;
+      } catch (error) {}
+    }
+    try { return decodeURIComponent(text); } catch (error) { return text; }
+  }
+
+  var text = decodePayload(raw);
+  var verdict = "--";
+  if (/\bFAIL\b/i.test(text)) verdict = "FAIL";
+  else if (/\bOK\b/i.test(text)) verdict = "OK";
+  else if (text) verdict = "结果";
+  var label = LABELS[probe] || "结果页";
+  var note = verdict === "OK"
+    ? (probe === "am_survey" ? "完整调查结果已回传" : "am start 已打开结果页")
+    : (verdict === "FAIL" ? "结果失败" : (text ? "已收到结果" : "没有收到数据"));
+
+  document.getElementById("result-probe").textContent = label + " · " + probe;
+  document.getElementById("result-verdict").textContent = verdict;
+  document.getElementById("result-note").textContent = note;
+  document.getElementById("result-payload").textContent = text || "(无数据)";
+  document.getElementById("verdict").className = "verdict " +
+    (verdict === "OK" ? "ok" : (verdict === "FAIL" ? "fail" : ""));
+  if (text.length > 240 || text.split(/\r?\n/).length > 4) document.body.className = "compact";
+
+  try { window.sessionStorage.removeItem(CHAIN_KEY); } catch (error) {}
+  try {
+    if (String(window.name || "").indexOf(CHAIN_PREFIX) === 0) window.name = "";
+  } catch (error) {}
+  if (verdict === "OK") {
+    try {
+      var all = {};
+      var rawAll = window.localStorage.getItem(RESULTS_KEY);
+      if (rawAll) all = JSON.parse(rawAll) || {};
+      all[probe] = {
+        id: probe,
+        label: label,
+        step_name: probe + "_echo",
+        ok: true,
+        status: "ok",
+        detail: note + "; " + text.slice(0, 160).replace(/\s+/g, " "),
+        echo_kind: "am",
+        command_bytes: 0,
+        probe_stages: 0,
+        received_at: Date.now()
+      };
+      window.localStorage.setItem(RESULTS_KEY, JSON.stringify(all));
+    } catch (error) {}
+  }
+})();
+</script>
+</body>
+</html>
