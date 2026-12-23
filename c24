@@ -1,0 +1,104 @@
+#!/system/bin/sh
+# Item 16 iteration 24: single-click collector for deferred Qwen install.
+
+T=/system/bin/toybox
+
+# ===== REQUIRED PRODUCTION CONFIGURATION =====
+# Owner-approved official Alibaba Qwen APK (com.aliyun.tongyi 5.0.6/50006,
+# 86747373 B, SHA-256 41d2815d5d6305041f3029b96320f73102932498be73867c85be536a81075812).
+# The CDN returns 403 for curl's default UA, so the browser UA is mandatory.
+# GitHub https://bbingocn.github.io/p/qwen.apk (com.tongyi.intl 2.9.1) is kept
+# only as the rollback path. Do not upload or modify any APK from this script.
+QWEN_APK_URL="https://appdownload.alicdn.com/publish/tongyi_android/latest/tongyi_android_36396434394984.apk"
+QWEN_APK_UA="Mozilla/5.0 (Linux; Android 12; G01) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+QWEN_APK_PACKAGE="com.aliyun.tongyi"
+QWEN_APK_ACTIVITY="com.aliyun.tongyi.SplashActivity"
+# ==============================================
+
+BASE="https://bbingocn.github.io/p"
+QWEN_APK_SHA="41d2815d5d6305041f3029b96320f73102932498be73867c85be536a81075812"
+EXPECTED_WORKER_SHA="3aaaae494b3e393b880d00aa53364f585bbd36f7b950940709b4e4adf37fcb80"
+PORT=39087
+LIFETIME=360
+APP="/data/data/com.xp.xpbrowser"
+LDIR="$APP/.q24l_$$"
+WORKER="$LDIR/worker.sh"
+LISTENER_PID="$LDIR/listener.pid"
+LOG="/sdcard/Download/q24_worker.log"
+BODY="/sdcard/Download/q24_body.json"
+BODY_TMP="/sdcard/Download/.q24_collector_body_$$.tmp"
+READY="/sdcard/Download/q24_ready"
+SERVED="/sdcard/Download/q24_served"
+DEX_OUT="/sdcard/Download/q24_dex.out"
+POST="/sdcard/Download/q24_post.json"
+PROGRESS="$APP/.q24_progress"
+START_S=$(date +%s 2>/dev/null)
+case "$START_S" in ''|*[!0-9]*) START_S=0 ;; esac
+COLLECTED_MS=$((START_S * 1000))
+
+jstr() {
+  V=$1
+  V=${V//\\/\\\\}
+  V=${V//\"/\\\"}
+  V=${V//$'\r'/ }
+  V=${V//$'\n'/ }
+  V=${V//$'\t'/ }
+  printf '"%s"' "$V"
+}
+
+sha_file() {
+  "$T" sha256sum "$1" 2>/dev/null | "$T" cut -d' ' -f1 | "$T" head -n 1 | "$T" tr -d '\r\n'
+}
+
+write_collector_failure() {
+  REASON=$1
+  DETAIL=$2
+  BODY_JSON=$(printf '{"protocol":"xp5-diag-24","iteration":24,"ok":true,"success":false,"failure_reason":%s,"failure_code":%s,"failure_detail":%s,"collected_at_ms":%s,"qwen_launch_at_ms":0,"qwen_auto_open_ms":0,"execution":{},"system":{},"policy":{},"paths":{},"tools":{},"network":{},"delivery":{},"privilege24":{},"qwen":{},"script":{"version":"24-collector","result_port":39087,"cleanup_rc":1}}' \
+    "$(jstr "$REASON")" "$(jstr "$REASON")" "$(jstr "$DETAIL")" "$COLLECTED_MS")
+  printf '%s' "$BODY_JSON" > "$BODY_TMP" 2>/dev/null
+  "$T" mv "$BODY_TMP" "$BODY" 2>/dev/null
+  echo 1 > "$READY" 2>/dev/null
+}
+
+mkdir -p "$LDIR" 2>/dev/null || exit 1
+rm -f "$BODY" "$READY" "$SERVED" "$LOG" "$DEX_OUT" "$POST" "$PROGRESS" 2>/dev/null || true
+rm -f /sdcard/Download/.q24e_*.zip /sdcard/Download/.q24_body_*.tmp 2>/dev/null || true
+rm -rf "$APP"/.q24w_* 2>/dev/null || true
+echo starting > "$PROGRESS" 2>/dev/null || true
+
+SERVER_CMD='IFS= read -r REQ; H="Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nCache-Control: no-store\r\n"; if [ "${REQ%% *}" = "OPTIONS" ]; then printf "HTTP/1.1 204 No Content\r\n${H}Content-Length: 0\r\nConnection: close\r\n\r\n"; exit 0; fi; if [ -f /sdcard/Download/q24_ready ] && [ -f /sdcard/Download/q24_body.json ]; then L=$(/system/bin/toybox wc -c < /sdcard/Download/q24_body.json | /system/bin/toybox tr -d " \r\n"); printf "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %s\r\n${H}Connection: close\r\n\r\n" "$L"; /system/bin/toybox cat /sdcard/Download/q24_body.json; echo 1 > /sdcard/Download/q24_served; exit 0; fi; S=$(/system/bin/toybox cat /data/data/com.xp.xpbrowser/.q24_progress 2>/dev/null | /system/bin/toybox tr -d "\r\n"); case "$S" in assets|dex_start|window|downloading|verifying|installing|installed|result_ready) ;; *) S=starting ;; esac; PBODY="{\"protocol\":\"xp5-diag-24-progress\",\"ok\":true,\"stage\":\"$S\"}"; PL=${#PBODY}; printf "HTTP/1.1 202 Accepted\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %s\r\n${H}Connection: close\r\n\r\n%s" "$PL" "$PBODY"'
+
+( "$T" setsid /system/bin/sh -c 'echo $$ > "$1"; exec /system/bin/toybox timeout "$2" /system/bin/toybox nc -s 127.0.0.1 -p "$3" -L /system/bin/sh -c "$4"' _ "$LISTENER_PID" "$LIFETIME" "$PORT" "$SERVER_CMD" </dev/null >/dev/null 2>&1 & )
+
+curl -sS --max-time 30 --fail -o "$WORKER" "$BASE/w24" >/dev/null 2>&1
+WORKER_DL_RC=$?
+WORKER_SHA=""
+[ "$WORKER_DL_RC" -eq 0 ] && WORKER_SHA=$(sha_file "$WORKER")
+WORKER_SHA_OK=0
+[ -n "$WORKER_SHA" ] && [ "$WORKER_SHA" = "$EXPECTED_WORKER_SHA" ] && WORKER_SHA_OK=1
+
+if [ "$WORKER_DL_RC" -ne 0 ] || [ "$WORKER_SHA_OK" -ne 1 ]; then
+  if [ "$WORKER_DL_RC" -ne 0 ]; then
+    write_collector_failure "worker_download_failed" "collector could not download $BASE/w24 (rc=$WORKER_DL_RC)"
+  else
+    write_collector_failure "worker_sha_mismatch" "worker sha256=$WORKER_SHA expected=$EXPECTED_WORKER_SHA"
+  fi
+  LPID=$("$T" cat "$LISTENER_PID" 2>/dev/null | "$T" tr -d ' \r\n')
+  case "$LPID" in
+    ''|*[!0-9]*) ;;
+    *) ( "$T" sleep 8; "$T" pkill -TERM -g "$LPID" 2>/dev/null || true; "$T" pkill -TERM -f "nc -s 127.0.0.1 -p $PORT" 2>/dev/null || true; "$T" rm -rf "$LDIR" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 & ;;
+  esac
+  exit 0
+fi
+
+export Q24_BASE="$BASE"
+export Q24_QWEN_APK_URL="$QWEN_APK_URL"
+export Q24_QWEN_APK_SHA="$QWEN_APK_SHA"
+export Q24_QWEN_APK_UA="$QWEN_APK_UA"
+export Q24_QWEN_APK_PACKAGE="$QWEN_APK_PACKAGE"
+export Q24_QWEN_APK_ACTIVITY="$QWEN_APK_ACTIVITY"
+export Q24_LDIR="$LDIR"
+export Q24_PORT="$PORT"
+
+( "$T" setsid /system/bin/sh "$WORKER" </dev/null >"$LOG" 2>&1 & )
+exit 0
