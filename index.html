@@ -3560,28 +3560,64 @@ body.execution-page {
   var FRESH_COOKIE_NAME_RE = /^xp5diag(\d+)_used$/i;
   var FRESH_STORAGE_KEY_RE = /^xp5diag(\d+)(?=$|[-_])/i;
   var FRESH_WINDOW_NAME_RE = /^xp5diag(\d+)(?=$|[|_-])/i;
-  var CURRENT_FRESH_COOKIE_PAIR = "xp5diag" + FINAL_ITERATION + "_used=1";
   var CURRENT_FRESH_SESSION_KEY = "xp5diag" + FINAL_ITERATION + "-used-v1";
+  var KNOWN_FRESH_SESSION_KEYS = [
+    "xp5diag21-chain-v1", "xp5diag21-start-v1",
+    "xp5diag22-used-v1", "xp5diag22-chain-v1", "xp5diag22-start-v1",
+    "xp5diag24-used-v1", "xp5diag24-chain-v1", "xp5diag24-start-v1",
+    "xp5diag25-used-v1", "xp5diag25-chain-v1", "xp5diag25-start-v1",
+    "xp5diag26-used-v1", "xp5diag26-chain-v1", "xp5diag26-start-v1",
+    "xp5diag27-used-v1", "xp5diag27-chain-v1", "xp5diag27-start-v1",
+    "xp5diag28-used-v1", "xp5diag28-chain-v1", "xp5diag28-start-v1",
+    "xp5diag29-used-v1", "xp5diag29-chain-v1", "xp5diag29-start-v1",
+    "xp5diag30-used-v1", "xp5diag30-chain-v1", "xp5diag30-start-v1", "xp5diag30-scratch-v1",
+    CURRENT_FRESH_SESSION_KEY
+  ];
 
-  function freshnessStorageRound(key, source, flags, rounds) {
+  function isFreshExecutionStorageKey(key) {
     var name = String(key || "");
-    if (!name || name === UNLOCK_STORAGE_KEY) return;
+    if (!name || name === UNLOCK_STORAGE_KEY || name === RESULTS_STORAGE_KEY) return false;
     // Result caches/meta and the remembered-unlock flag are not execution
     // markers. Every other xp5diag<N> marker is treated as prior execution so
     // unknown future/old-round variants are fail-closed too.
-    if (/-(?:result(?:-cache|-meta|-mode)?|unlocked)(?:-v\d+)?$/i.test(name)) return;
-    if (/_(?:result|unlocked)$/i.test(name)) return;
-    var match = FRESH_STORAGE_KEY_RE.exec(name);
-    if (!match) return;
-    var round = String(match[1] || "");
-    var flag = source + ":" + name;
-    flags.push(flag);
-    if (round) rounds.push(round);
+    if (/-(?:result(?:-cache|-meta|-mode)?|unlocked)(?:-v\d+)?$/i.test(name)) return false;
+    if (/_(?:result|unlocked)$/i.test(name)) return false;
+    return FRESH_STORAGE_KEY_RE.test(name);
   }
 
-  function freshnessScan() {
-    var flags = [];
-    var rounds = [];
+  function freshnessCookieDeletePaths() {
+    var paths = ["/"];
+    try {
+      var pathname = String(window.location && window.location.pathname || "/");
+      var directory = pathname.replace(/[^/]*$/, "");
+      if (directory && paths.indexOf(directory) < 0) paths.push(directory);
+      var trimmed = directory.replace(/\/$/, "");
+      if (trimmed && paths.indexOf(trimmed) < 0) paths.push(trimmed);
+    } catch (error) {}
+    return paths;
+  }
+
+  function storageKeyList(store, knownKeys) {
+    var keys = [];
+    try {
+      if (!store) return keys;
+      if (typeof store.key === "function" && Number(store.length) >= 0) {
+        for (var i = 0; i < Number(store.length); i++) {
+          var key = store.key(i);
+          if (key != null) keys.push(String(key));
+        }
+      } else if (Array.isArray(knownKeys)) {
+        for (var k = 0; k < knownKeys.length; k++) {
+          if (store.getItem(knownKeys[k]) != null) keys.push(String(knownKeys[k]));
+        }
+      }
+    } catch (error) {}
+    return keys;
+  }
+
+  function expireFreshnessCookies() {
+    var removed = [];
+    var paths = freshnessCookieDeletePaths();
     try {
       var cookieText = document && typeof document.cookie === "string" ? String(document.cookie) : "";
       var pairs = cookieText ? cookieText.split(";") : [];
@@ -3589,42 +3625,49 @@ body.execution-page {
         var pair = String(pairs[p] || "").replace(/^\s+|\s+$/g, "");
         var eq = pair.indexOf("=");
         var cookieName = eq >= 0 ? pair.slice(0, eq) : pair;
-        var cookieValue = eq >= 0 ? pair.slice(eq + 1) : "";
-        var cookieMatch = FRESH_COOKIE_NAME_RE.exec(cookieName);
-        if (!cookieMatch || !cookieValue) continue;
-        flags.push("cookie:" + pair);
-        if (cookieMatch[1]) rounds.push(String(cookieMatch[1]));
+        if (!FRESH_COOKIE_NAME_RE.test(cookieName)) continue;
+        removed.push(cookieName);
+        for (var i = 0; i < paths.length; i++) {
+          document.cookie = cookieName + "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=" + paths[i] + "; SameSite=Lax";
+        }
       }
     } catch (error) {}
-    var stores = [["session", window.sessionStorage], ["local", window.localStorage]];
-    for (var s = 0; s < stores.length; s++) {
-      try {
-        var source = stores[s][0];
-        var store = stores[s][1];
-        if (!store) continue;
-        if (typeof store.key === "function" && Number(store.length) >= 0) {
-          for (var i = 0; i < Number(store.length); i++) {
-            var key = store.key(i);
-            if (key != null) freshnessStorageRound(key, source, flags, rounds);
-          }
-        } else {
-          var knownKeys = [
-            "xp5diag21-chain-v1", "xp5diag21-start-v1",
-            "xp5diag22-used-v1", "xp5diag22-chain-v1", "xp5diag22-start-v1",
-            "xp5diag24-used-v1", "xp5diag24-chain-v1", "xp5diag24-start-v1",
-            "xp5diag25-used-v1", "xp5diag25-chain-v1", "xp5diag25-start-v1",
-            "xp5diag26-used-v1", "xp5diag26-chain-v1", "xp5diag26-start-v1",
-            "xp5diag27-used-v1", "xp5diag27-chain-v1", "xp5diag27-start-v1",
-            "xp5diag28-used-v1", "xp5diag28-chain-v1", "xp5diag28-start-v1",
-            "xp5diag29-used-v1", "xp5diag29-chain-v1", "xp5diag29-start-v1",
-            CURRENT_FRESH_SESSION_KEY
-          ];
-          for (var k = 0; k < knownKeys.length; k++) {
-            if (store.getItem(knownKeys[k]) != null) freshnessStorageRound(knownKeys[k], source, flags, rounds);
-          }
-        }
-      } catch (error) {}
-    }
+    return removed;
+  }
+
+  function cleanupPersistentExecutionMarkers() {
+    var report = { cookies: expireFreshnessCookies(), localStorage: [] };
+    try {
+      var store = window.localStorage;
+      var keys = storageKeyList(store, KNOWN_FRESH_SESSION_KEYS);
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        if (!isFreshExecutionStorageKey(key)) continue;
+        store.removeItem(key);
+        report.localStorage.push(key);
+      }
+    } catch (error) {}
+    window.__PROBE_PERSISTENT_FRESHNESS_CLEANUP__ = report;
+    return report;
+  }
+
+  function freshnessStorageRound(key, flags, rounds) {
+    if (!isFreshExecutionStorageKey(key)) return;
+    var name = String(key || "");
+    var match = FRESH_STORAGE_KEY_RE.exec(name);
+    if (!match) return;
+    var round = String(match[1] || "");
+    flags.push("session:" + name);
+    if (round) rounds.push(round);
+  }
+
+  function freshnessScan() {
+    var flags = [];
+    var rounds = [];
+    try {
+      var keys = storageKeyList(window.sessionStorage, KNOWN_FRESH_SESSION_KEYS);
+      for (var i = 0; i < keys.length; i++) freshnessStorageRound(keys[i], flags, rounds);
+    } catch (error) {}
     try {
       var name = String(window.name || "");
       var nameMatch = FRESH_WINDOW_NAME_RE.exec(name);
@@ -3660,6 +3703,7 @@ body.execution-page {
     };
   }
 
+  var PERSISTENT_FRESHNESS_CLEANUP = cleanupPersistentExecutionMarkers();
   var INITIAL_FRESHNESS = freshnessScan();
   window.__PROBE_FRESHNESS_AT_LOAD__ = INITIAL_FRESHNESS;
   window.__PROBE_FRESHNESS_INFO__ = INITIAL_FRESHNESS;
@@ -3669,9 +3713,6 @@ body.execution-page {
   }
 
   function markFreshSessionUsed() {
-    try {
-      document.cookie = CURRENT_FRESH_COOKIE_PAIR + "; Path=/; SameSite=Lax";
-    } catch (error) {}
     try {
       if (window.sessionStorage) window.sessionStorage.setItem(CURRENT_FRESH_SESSION_KEY, "1");
     } catch (error) {}
@@ -3744,22 +3785,20 @@ body.execution-page {
     }
     if (freshUsed) {
       start.disabled = true;
-      start.textContent = "\u8bf7\u91cd\u542f\u8f66\u673a";
+      start.textContent = "\u672c\u4f1a\u8bdd\u5df2\u8fd0\u884c\uff0c\u8bf7\u91cd\u542f";
       start.onclick = null;
       menu.dataset.freshness = "used";
       menu.dataset.freshnessRounds = (freshness.rounds || []).join(",");
       menu.dataset.freshnessFlags = (freshness.flags || []).join("|");
       if (statusEl) {
-        statusEl.textContent = freshness.foreign
-          ? "\u68c0\u6d4b\u5230\u65e7\u8f6e\u6807\u8bb0" +
-            ((freshness.rounds || []).length ? "\uff08I" + freshness.rounds.join(", I") + "\uff09" : "") +
-            "\uff0c\u8bf7\u91cd\u542f\u8f66\u673a\u540e\u518d\u8bd5"
-          : "\u672c\u6d4f\u89c8\u5668\u5df2\u8fd0\u884c\u8fc7\u94fe\uff0c\u8bf7\u91cd\u542f\u8f66\u673a\u540e\u518d\u8bd5";
+        statusEl.textContent = "\u672c\u4f1a\u8bdd\u5df2\u8fd0\u884c" +
+          ((freshness.rounds || []).length ? "\uff08I" + freshness.rounds.join(", I") + "\uff09" : "") +
+          "\uff0c\u8bf7\u5b8c\u5168\u91cd\u542f\u6d4f\u89c8\u5668\u540e\u518d\u8bd5";
       }
       var hintEl = document.getElementById("probe-freshness-hint");
       if (hintEl) {
-        hintEl.textContent = "\u68c0\u6d4b\u5230\uff1a" + String(freshness.flags.join(" / ") || "same-process marker") +
-          "\u3002\u4e3a\u907f\u514d\u810f GPU \u8fdb\u7a0b\uff0c\u8bf7\u5b8c\u5168\u91cd\u542f\u8f66\u673a\u540e\u518d\u8bd5\u3002";
+        hintEl.textContent = "\u5f53\u524d\u4f1a\u8bdd\u6807\u8bb0\uff1a" + String(freshness.flags.join(" / ") || "same-session marker") +
+          "\u3002\u8bf7\u5b8c\u5168\u91cd\u542f\u6d4f\u89c8\u5668\u6216\u8f66\u673a\u540e\u518d\u8bd5\uff1b\u672c\u9875\u9762\u4e0d\u4f1a\u6e05\u9664\u5f53\u524d\u4f1a\u8bdd\u7684\u9632\u91cd\u590d\u6807\u8bb0\u3002";
       }
     } else {
       start.disabled = !primary;
@@ -3767,6 +3806,10 @@ body.execution-page {
       menu.dataset.freshness = "fresh";
       menu.dataset.freshnessRounds = "";
       menu.dataset.freshnessFlags = "";
+      var freshHintEl = document.getElementById("probe-freshness-hint");
+      if (freshHintEl) {
+        freshHintEl.textContent = "\u5355\u6b21\u9a8c\u8bc1\uff1b\u7ed3\u679c\u4ec5\u4fdd\u5b58\u5728\u5f53\u524d\u4f1a\u8bdd\u3002";
+      }
       start.onclick = function () {
         if (!primary) return;
         if (freshSessionUsed()) {
@@ -3919,6 +3962,10 @@ body.execution-page {
         input.disabled = true;
         return;
       }
+      if (freshSessionUsed()) {
+        renderProbeMenu();
+        return;
+      }
       var autoState = emptyChainState(autoRequestedProbe);
       writeChainState(autoState);
       exposeDiagnosticState(autoState);
@@ -4011,6 +4058,10 @@ body.execution-page {
           if (currentQueryRi !== null && currentQueryRi !== 0) {
             throw new Error("stage order invalid");
           }
+          if (freshSessionUsed()) {
+            renderProbeMenu();
+            return;
+          }
           rememberUnlock();
           currentState = emptyChainState(requestedProbe);
           writeChainState(currentState);
@@ -4032,6 +4083,10 @@ body.execution-page {
         } else if (Number.isNaN(currentQueryRi) || (currentQueryRi !== null && currentQueryRi !== 0)) {
           throw new Error("stage order invalid");
         } else {
+          if (typeof freshSessionUsed === "function" && freshSessionUsed()) {
+            if (typeof renderProbeMenu === "function") renderProbeMenu();
+            return;
+          }
           writeChainState(0);
         }
         window.__PROBE_CHAIN_RI__ = chosenRi;
