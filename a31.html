@@ -3311,8 +3311,10 @@ body[data-a31-mode="boot"] .a31-dynamic { visibility: hidden; }
     var effectiveRi = validContinuation ? Number(chain.next) : Number(queryRi);
     if (validContinuation && !record) record = a31RecordEmpty(queryRun);
     if (record && validContinuation) {
-      if (queryRun && record.run_id !== queryRun) record.run_id = queryRun;
-      a31RecordPageLoad(effectiveRi, queryRun, false);
+      // Keep the first local run_id. a31RecordPageLoad re-reads storage, so a
+      // runtime queryRun that differs from that id would return before
+      // advancing current_stage/highest_stage_seen or recording the page.
+      record = a31RecordPageLoad(effectiveRi, "", false) || record;
       a31RenderProgress(record, effectiveRi);
       window.__A31_RUNTIME_ACTIVE__ = true;
       try { a31Unlock(effectiveRi); } catch (error) { a31MarkUnconfirmed("resume_unlock_failed"); }
